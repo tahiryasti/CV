@@ -17,6 +17,7 @@ import { TOKEN_RE } from "./constants";
 import { newToken } from "./session";
 import { slugify } from "./slug";
 import { slotsForDay } from "./slots";
+import { firstOpening, openingPhrase, shareLine } from "./opening";
 import { addDays, atMinute, isRealYmd, istanbulStamp, parseClock, weekdayOf } from "./time";
 
 describe("slugify", () => {
@@ -237,6 +238,19 @@ describe("rate counters", () => {
     } finally {
       await db.close();
     }
+  });
+});
+
+describe("next opening", () => {
+  it("skips a full day and names today or tomorrow", () => {
+    const opening = firstOpening(["2026-12-10", "2026-12-11"], (day) =>
+      day === "2026-12-10" ? [] : [660, 690],
+    );
+    assert.deepEqual(opening, { ymd: "2026-12-11", minute: 660 });
+    assert.equal(firstOpening(["2026-12-10"], () => "closed"), null);
+    assert.equal(openingPhrase("2026-12-10", 600, "2026-12-10"), "bugün 10:00");
+    assert.equal(openingPhrase("2026-12-11", 600, "2026-12-10"), "yarın 10:00");
+    assert.equal(shareLine("yarın 10:00", "Görüşme"), "En yakın boşluk yarın 10:00, Görüşme. Saati sen seç:");
   });
 });
 

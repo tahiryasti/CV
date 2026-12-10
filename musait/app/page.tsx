@@ -8,9 +8,9 @@ export default function HomePage() {
         <section className="hero">
           <div>
             <p className="eyebrow">Randevu sayfası</p>
-            <h1>Müşterin linke basar, saati seçer.</h1>
+            <h1>Müsait misin? Link söylesin.</h1>
             <p className="lead">
-              Haftalık saatini bir kez yaz. Hizmetini ekle. Linki gönder. Randevular panele düşer.
+              Müşteri yazınca takvimi anlatmazsın. Link, sıradaki boş saati söyler. O seçer, kayıt panele düşer.
             </p>
             <div className="actions">
               <a className="btn btn-ink" href="/kayit">
@@ -64,7 +64,7 @@ export default function HomePage() {
             </li>
             <li>
               <p className="step-no">03</p>
-              <p>Linki ilet. İsteyen kişi boş saati seçer. Kayıt bu panelde durur.</p>
+              <p>Paneldeki cümleyi WhatsApp’a yapıştır. Karşı taraf en yakın boşluğu görür ve saati seçer.</p>
             </li>
           </ol>
         </section>
@@ -73,7 +73,8 @@ export default function HomePage() {
           <div>
             <h2>Hazır olan</h2>
             <ul className="plain">
-              <li>Herkese açık randevu sayfası</li>
+              <li>Sıradaki boş saati söyleyen sayfa</li>
+              <li>WhatsApp’a yapışan hazır cümle</li>
               <li>Hizmet, süre ve haftalık saat</li>
               <li>Kapalı gün</li>
               <li>Onay, iptal ve “geldi”</li>

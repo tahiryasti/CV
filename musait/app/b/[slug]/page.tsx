@@ -3,8 +3,9 @@ import { notFound } from "next/navigation";
 import { SLUG_RE } from "../../../lib/constants";
 import { sql } from "../../../lib/db";
 import { businessBySlug, dayOffs, hoursFor, servicesFor } from "../../../lib/data";
+import { firstOpening, openingPhrase } from "../../../lib/opening";
 import { slotsForDay } from "../../../lib/slots";
-import { addDays, atMinute, candidateDays, formatChip, formatDay, labelMinute } from "../../../lib/time";
+import { addDays, atMinute, candidateDays, formatChip, formatDay, labelMinute, todayYmd } from "../../../lib/time";
 import { asDate, one, telHref } from "../../../lib/text";
 import { Flash } from "../../ui/flash";
 import { Field } from "../../ui/field";
@@ -83,6 +84,7 @@ export default async function BookingPage({
   const selectedDay =
     requestedDay && days.includes(requestedDay) ? requestedDay : firstBookable ?? firstOpen ?? first;
   const slots = daySlots.get(selectedDay) ?? "closed";
+  const next = service ? firstOpening(days, (day) => daySlots.get(day)) : null;
   const tel = telHref(business.phone);
 
   return (
@@ -109,6 +111,16 @@ export default async function BookingPage({
           <p>Bu sayfa henüz randevu açmadı.</p>
         ) : (
           <>
+            {next ? (
+              <p className="next-open">
+                En yakın boşluk:{" "}
+                <a href={`/b/${slug}?hizmet=${service.id}&gun=${next.ymd}`}>
+                  {openingPhrase(next.ymd, next.minute, todayYmd(now))} · {service.name}
+                </a>
+              </p>
+            ) : (
+              <p className="next-open">Bu iki haftada boş saat yok.</p>
+            )}
             <h2>Hizmet</h2>
             <nav className="choices" aria-label="Hizmet seç">
               {services.map((item) => (
@@ -160,7 +172,13 @@ export default async function BookingPage({
                   <div className="slot-grid">
                     {slots.map((minute) => (
                       <label className="slot" key={minute}>
-                        <input type="radio" name="dakika" value={minute} required />
+                        <input
+                          type="radio"
+                          name="dakika"
+                          value={minute}
+                          required
+                          defaultChecked={next?.ymd === selectedDay && next.minute === minute}
+                        />
                         <span>{labelMinute(minute)}</span>
                       </label>
                     ))}
