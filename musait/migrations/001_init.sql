@@ -73,13 +73,19 @@ create table bookings (
 create index bookings_business_starts on bookings (business_id, starts_at);
 create index bookings_business_created on bookings (business_id, created_at);
 
-create table rate_hits (
-  id bigserial primary key,
-  bucket text not null,
-  created_at timestamptz not null default now()
+create table rate_counters (
+  bucket text primary key check (
+    char_length(bucket) <= 80
+    and bucket ~ '^(login|signup|book):(anon|[ac]:[0-9]{1,3})$'
+  ),
+  window_start timestamptz not null,
+  hits integer not null check (hits >= 0 and hits <= 1000)
 );
 
-create index rate_hits_bucket on rate_hits (bucket, created_at);
+create table app_settings (
+  key text primary key,
+  value text not null
+);
 
 insert into accounts (id, email, password_hash) values (
   '00000000-0000-4000-8000-000000000001',

@@ -2,23 +2,23 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { SLUG_RE, TOKEN_RE, UUID_RE } from "./constants";
 import { sql, withTransaction } from "./db";
-import { allow } from "./rate";
+import { limitVisitor } from "./rate";
 import { guard, owner, seeOther } from "./request";
 import { hashToken, newToken } from "./session";
 import { slotsForDay } from "./slots";
 import { addDays, atMinute, candidateDays, isRealYmd, parseMinute } from "./time";
 import { asBool, asDate, asInt, asText, cleanBlock, cleanLine, phoneDigits } from "./text";
 
-function backToBook(request: Request, form: URLSearchParams, code: string): Response {
+function backToBook(request: Request, form: URLSearchParams, code: string, cookies: string[] = []): Response {
   const slug = form.get("slug") ?? "";
-  if (!SLUG_RE.test(slug)) return seeOther(request, `/?hata=${code}`);
+  if (!SLUG_RE.test(slug)) return seeOther(request, `/?hata=${code}`, cookies);
   const query = new URLSearchParams();
   const service = form.get("hizmet") ?? "";
   const day = form.get("gun") ?? "";
   if (UUID_RE.test(service)) query.set("hizmet", service);
   if (isRealYmd(day)) query.set("gun", day);
   query.set("hata", code);
-  return seeOther(request, `/b/${slug}?${query.toString()}`);
+  return seeOther(request, `/b/${slug}?${query.toString()}`, cookies);
 }
 
 export async function book(request: Request, form: URLSearchParams): Promise<Response> {
@@ -39,11 +39,7 @@ export async function book(request: Request, form: URLSearchParams): Promise<Res
     if (!UUID_RE.test(serviceId) || !isRealYmd(day) || minute === null) return backToBook(request, form, "eksik");
     if (!candidateDays(new Date()).includes(day)) return backToBook(request, form, "gun");
 
-    const businesses = await sql<{
-      id: string;
-      slot_minutes: unknown;
-      is_demo: unknown;
-    }>(`select id, slot_minutes, is_demo from businesses where slug = $1`, [slug]);
+    const businesses = await sql<{ id: string }>(`select id from businesses where slug = $1`, [slug]);
     const business = businesses[0];
     if (!business) return seeOther(request, "/?hata=hizmet");
     const services = await sql<{ id: string; duration_minutes: unknown; active: unknown }>(
@@ -53,10 +49,9 @@ export async function book(request: Request, form: URLSearchParams): Promise<Res
     const service = services[0];
     if (!service || !asBool(service.active)) return backToBook(request, form, "hizmet");
     const duration = asInt(service.duration_minutes);
-    if (!(await allow(`book:${business.id}:${digits}`, 4, 86_400))) return backToBook(request, form, "limit");
-    if (!(await allow(`book-biz:${business.id}`, asBool(business.is_demo) ? 30 : 80, 3600))) {
-      return backToBook(request, form, "limit");
-    }
+    const gate = await limitVisitor(request, "book", 40, 3600);
+    const cookies = gate.cookie ? [gate.cookie] : [];
+    if (!gate.ok) return backToBook(request, form, "limit", cookies);
 
     const token = newToken();
     const result = await withTransaction(async (query) => {
@@ -134,8 +129,8 @@ export async function book(request: Request, form: URLSearchParams): Promise<Res
       );
       return "ok" as const;
     });
-    if (result !== "ok") return backToBook(request, form, result);
-    return seeOther(request, `/r/${token}`);
+    if (result !== "ok") return backToBook(request, form, result, cookies);
+    return seeOther(request, `/r/${token}`, cookies);
   });
 }
 

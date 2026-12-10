@@ -4,7 +4,7 @@ import { withTransaction } from "./db";
 import { accountByEmail, createSession, deleteSession, freeSlug } from "./data";
 import { uniqueField } from "./pg-error";
 import { DUMMY_HASH, hashPassword, verifyPassword } from "./password";
-import { allow } from "./rate";
+import { limitVisitor } from "./rate";
 import { guard, seeOther } from "./request";
 import { clearSessionCookie, newToken, readToken, sessionCookie } from "./session";
 import { slugify } from "./slug";
@@ -20,7 +20,9 @@ export async function signup(request: Request, form: URLSearchParams): Promise<R
     if (!email) return seeOther(request, "/kayit?hata=eposta");
     if (password.length < 8 || password.length > 200) return seeOther(request, "/kayit?hata=sifre");
     if (password !== again) return seeOther(request, "/kayit?hata=sifre-uyusmadi");
-    if (!(await allow("signup", 100, 3600))) return seeOther(request, "/kayit?hata=limit");
+    const gate = await limitVisitor(request, "signup", 5, 3600);
+    const cookies = gate.cookie ? [gate.cookie] : [];
+    if (!gate.ok) return seeOther(request, "/kayit?hata=limit", cookies);
     const passwordHash = await hashPassword(password);
     const accountId = randomUUID();
     const businessId = randomUUID();
@@ -52,13 +54,13 @@ export async function signup(request: Request, form: URLSearchParams): Promise<R
       });
     } catch (error) {
       const field = uniqueField(error);
-      if (field === "email") return seeOther(request, "/kayit?hata=eposta");
-      if (field === "slug") return seeOther(request, "/kayit?hata=slug");
+      if (field === "email") return seeOther(request, "/kayit?hata=eposta", cookies);
+      if (field === "slug") return seeOther(request, "/kayit?hata=slug", cookies);
       throw error;
     }
     const token = newToken();
     await createSession(accountId, token);
-    return seeOther(request, "/panel?durum=hosgeldin", [sessionCookie(token)]);
+    return seeOther(request, "/panel?durum=hosgeldin", [sessionCookie(token), ...cookies]);
   });
 }
 
@@ -67,14 +69,15 @@ export async function login(request: Request, form: URLSearchParams): Promise<Re
     const typed = (form.get("eposta") ?? "").trim().slice(0, 200);
     const email = normalizeEmail(typed);
     const password = (form.get("sifre") ?? "").slice(0, 200);
-    if (!(await allow(`login:${email ?? typed}`, 8, 900))) return seeOther(request, "/giris?hata=limit");
-    if (!(await allow("login-all", 200, 3600))) return seeOther(request, "/giris?hata=limit");
+    const gate = await limitVisitor(request, "login", 10, 900);
+    const cookies = gate.cookie ? [gate.cookie] : [];
+    if (!gate.ok) return seeOther(request, "/giris?hata=limit", cookies);
     const user = email ? await accountByEmail(email) : null;
     const ok = await verifyPassword(password, user?.passwordHash ?? DUMMY_HASH);
-    if (!user || !ok || user.passwordHash === "locked") return seeOther(request, "/giris?hata=giris");
+    if (!user || !ok || user.passwordHash === "locked") return seeOther(request, "/giris?hata=giris", cookies);
     const token = newToken();
     await createSession(user.id, token);
-    return seeOther(request, "/panel", [sessionCookie(token)]);
+    return seeOther(request, "/panel", [sessionCookie(token), ...cookies]);
   });
 }
 

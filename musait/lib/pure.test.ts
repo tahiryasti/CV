@@ -1,6 +1,16 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { PGlite } from "@electric-sql/pglite";
 import { crossSiteDecision } from "./http";
+import {
+  classifyVisitor,
+  clientAddress,
+  counterBucket,
+  knownCounter,
+  signVisitor,
+  visitorLane,
+} from "./lane";
+import { takeSlot, type Sql } from "./rate-core";
 import { uniqueField } from "./pg-error";
 import { DUMMY_HASH, hashPassword, verifyPassword } from "./password";
 import { TOKEN_RE } from "./constants";
@@ -146,6 +156,87 @@ describe("password", () => {
     const stored = await hashPassword("deniz-1234");
     assert.equal(await verifyPassword("deniz-1234", stored), true);
     assert.equal(await verifyPassword("deniz-1235", stored), false);
+  });
+});
+
+describe("visitor lanes", () => {
+  it("keeps a single client address and ignores a forwarded list", () => {
+    assert.equal(clientAddress({ vercelForwarded: null, realIp: "203.0.113.8", forwardedFor: null }), "203.0.113.8");
+    assert.equal(
+      clientAddress({ vercelForwarded: null, realIp: "198.51.100.9", forwardedFor: "203.0.113.8" }),
+      "203.0.113.8",
+    );
+    assert.equal(
+      clientAddress({ vercelForwarded: null, realIp: null, forwardedFor: "198.51.100.4, 203.0.113.8" }),
+      null,
+    );
+    assert.equal(clientAddress({ vercelForwarded: "2001:db8::8", realIp: "203.0.113.8", forwardedFor: null }), "2001:db8::8");
+    assert.equal(clientAddress({ vercelForwarded: "not an ip", realIp: null, forwardedFor: null }), null);
+  });
+
+  it("puts addresses on fixed lanes and does not key by email or phone", () => {
+    const home = classifyVisitor("203.0.113.8", null, null);
+    const slots = new Set(
+      Array.from({ length: 24 }, (_, index) => classifyVisitor(`203.0.113.${index + 1}`, null, null).slot),
+    );
+    assert.equal(home.issue, false);
+    assert.equal(home.slot, classifyVisitor("203.0.113.8", null, null).slot);
+    assert.equal(slots.size > 1, true);
+    assert.equal(counterBucket("login", home.slot), `login:${home.slot}`);
+    assert.equal(knownCounter("login:ada@example.com"), false);
+    assert.equal(knownCounter("book:biz:5551234567"), false);
+    assert.equal(counterBucket("book", "phone:5551234567"), null);
+    assert.deepEqual(classifyVisitor(null, "forged.token", "secret"), { slot: "anon", issue: true });
+  });
+
+  it("accepts only a signed visitor cookie", () => {
+    const secret = "test-secret";
+    const token = signVisitor("abcdefghijABCDEFGHIJ12", secret);
+    const lane = visitorLane(token, secret);
+    assert.equal(typeof lane, "number");
+    assert.equal(visitorLane(`${token}x`, secret), null);
+    const classified = classifyVisitor(null, token, secret);
+    assert.equal(classified.issue, false);
+    assert.equal(classified.slot, `c:${lane}`);
+    const addressed = classifyVisitor("203.0.113.8", token, secret);
+    assert.equal(addressed.slot.startsWith("a:"), true);
+  });
+});
+
+describe("rate counters", () => {
+  it("stops after the limit and does not add a row for a new caller key", async () => {
+    const db = new PGlite();
+    const query: Sql = async <T = Record<string, unknown>>(text: string, params: unknown[] = []) =>
+      (await db.query(text, params)).rows as T[];
+    try {
+      await db.exec(`
+        create table rate_counters (
+          bucket text primary key check (
+            char_length(bucket) <= 80
+            and bucket ~ '^(login|signup|book):(anon|[ac]:[0-9]{1,3})$'
+          ),
+          window_start timestamptz not null,
+          hits integer not null check (hits >= 0 and hits <= 1000)
+        )
+      `);
+      assert.equal(await takeSlot(query, "login:a@b.c", 2, 900, 2), false);
+      assert.equal(await takeSlot(query, "login:a:1", 2, 900, 2), true);
+      assert.equal(await takeSlot(query, "login:a:1", 2, 900, 2), true);
+      assert.equal(await takeSlot(query, "login:a:1", 2, 900, 2), false);
+      assert.equal(await takeSlot(query, "login:c:2", 2, 900, 2), true);
+      assert.equal(await takeSlot(query, "signup:anon", 2, 900, 2), false);
+      const rows = await query<{ n: number; hits: number }>(
+        `select count(*)::int as n, coalesce(max(hits), 0)::int as hits from rate_counters`,
+      );
+      assert.equal(Number(rows[0]?.n), 2);
+      assert.equal(Number(rows[0]?.hits), 2);
+      await query(`update rate_counters set window_start = now() - interval '2 hours' where bucket = 'login:a:1'`);
+      assert.equal(await takeSlot(query, "login:a:1", 3, 60, 4), true);
+      const reset = await query<{ hits: number }>(`select hits::int as hits from rate_counters where bucket = 'login:a:1'`);
+      assert.equal(Number(reset[0]?.hits), 1);
+    } finally {
+      await db.close();
+    }
   });
 });
 
